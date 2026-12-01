@@ -4,6 +4,7 @@ logs/
 __pycache__/
 .pytest_cache/
 *.pyc
+rack/*.so
 
 # Local scratch and backups (archive/ holds editor backups and memory snapshots)
 archive/

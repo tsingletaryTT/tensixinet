@@ -49,6 +49,8 @@ synthetic chips. The sound goes to `paplay`, `aplay` or `ffplay`, whichever is i
 | `./tensixinet.py --rtpmidi-setup` | Download `rtpmidid` into `~/.local/share/tensixinet/rtpmidid` (nothing is installed system-wide, no sudo) so the MIDI port can reach a Mac or iPad over RTP-MIDI. `--doctor` says whether it is there |
 | `./tensixinet.py --mock-chips 4 --duration 20` | Anything else goes to the command line below. This renders 20 s from four synthetic chips to `audio/` |
 
+There is also a [VCV Rack 2 module](docs/RACK.md) in `rack/` that embeds the whole synth: patched CV can override the chip readings, and its 28 outgoing jacks carry notes, gates and controls to any other modules.
+
 The log goes to `logs/` and a recording to `audio/`. If you would rather install it yourself, `pip install .` gives a `tensixinet` command
 that takes the same options.
 

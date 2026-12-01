@@ -74,6 +74,9 @@ struct Engine {
 			banner = "tensixinet Rack: embedded CPython, 4 mock chips";
 		}
 		PyGILState_Release(gil);
+		// The thread that initialized CPython still holds the GIL. The render worker
+		// cannot acquire it until this thread drops it.
+		PyEval_SaveThread();
 	}
 
 	void setInputs(const std::vector<float> &values, int source) {
@@ -85,16 +88,14 @@ struct Engine {
 		PyObject *m = PyImport_AddModule("__main__");  // borrowed
 		PyObject *dict = PyModule_GetDict(m);  // borrowed
 		PyObject *bridge = PyDict_GetItemString(dict, "_tsx");  // borrowed
-		if (bridge) {
+		if (bridge)
 			PyObject_CallMethod(bridge, "set_params", "Oi", d, source);
-		}
 		Py_DECREF(d);
 		PyGILState_Release(gil);
 	}
 
-
 	// Pull the outgoing CV streams for the segment that was just rendered.
-	bool streams(std::vector<std::vector<float>> &dst, std::string &err) {
+	bool streams(std::vector<std::vector<float>> &dst) {
 		if (!ready) return false;
 		PyGILState_STATE gil = PyGILState_Ensure();
 		PyObject *m = PyImport_AddModule("__main__");
@@ -119,16 +120,15 @@ struct Engine {
 				ok = true;
 			}
 			Py_XDECREF(r);
-			if (!ok && PyErr_Occurred()) PyErr_Print();
+			if (PyErr_Occurred()) PyErr_Print();
 		}
 		PyGILState_Release(gil);
-		if (!ok) err = "CV streams failed";
 		return ok;
 	}
 
 	// Render one short segment from Python. The frame is an ndarray; copy it through the buffer protocol.
-	bool render(float seconds, int segment, std::vector<float> &out, std::string &err) {
-		if (!ready) { err = error.empty() ? "Python bridge not ready" : error; return false; }
+	bool render(float seconds, int segment, std::vector<float> &out) {
+		if (!ready) return false;
 		PyGILState_STATE gil = PyGILState_Ensure();
 		PyObject *m = PyImport_AddModule("__main__");
 		PyObject *dict = PyModule_GetDict(m);
@@ -150,10 +150,7 @@ struct Engine {
 				}
 				Py_DECREF(r);
 			}
-			if (!ok) {
-				if (PyErr_Occurred()) PyErr_Print();
-				err = "render failed; see Rack log";
-			}
+			if (PyErr_Occurred()) PyErr_Print();
 		}
 		PyGILState_Release(gil);
 		return ok;
@@ -165,13 +162,24 @@ static Engine &tsxEngine() {
 	return e;
 }
 
-const int HP = 30;
+const int HP = 42;
 const int PORTS = 24;
 const std::vector<std::string> INPUT_NAMES = {
 	"temperature", "power", "aiclk", "voltage", "gddr0", "gddr1", "gddr2", "gddr3",
 	"gddr4", "gddr5", "gddr6", "gddr7", "ddr_status", "eth_links", "tensix", "pressure",
 	"heartbeat", "temp_rate", "power_rate", "busy", "corr_errs", "uncorr_errs", "thermal_trips", "style"
 };
+
+// Panel coordinates in mm, shared by the widget placement and rack/res/tensixinet.svg.
+// tests/rack/test_panel.py reads both files, so they cannot drift apart.
+const float KNOB_X = 14.f, KNOB_FIRST_Y = 31.f, KNOB_STEP = 22.f, LED_Y = 141.f;
+const float INPUT_X = 86.f, ATTEN_X = 105.f, INPUT_FIRST_Y = 20.f, INPUT_STEP = 5.6f;
+const float AUDIO_X = 132.f, AUDIO_Y = 24.f;
+const float CV_FIRST_X = 128.f, CV_STEP_X = 20.f, CV_FIRST_Y = 48.f, CV_STEP_Y = 13.f;
+static float KNOB_Y(int i) { return KNOB_FIRST_Y + i * KNOB_STEP; }
+static float INPUT_Y(int i) { return INPUT_FIRST_Y + i * INPUT_STEP; }
+static float CV_X(int i) { return CV_FIRST_X + (i % 4) * CV_STEP_X; }
+static float CV_Y(int i) { return CV_FIRST_Y + (i / 4) * CV_STEP_Y; }
 
 struct Tensixinet : Module {
 	enum ParamIds {
@@ -205,10 +213,6 @@ struct Tensixinet : Module {
 			configInput(CV_INPUT + i, INPUT_PORT_NAMES[i]);
 		}
 		for (int i = 0; i < 2; i++) configOutput(AUDIO_OUT + i, i == 0 ? "Audio L" : "Audio R");
-		configOutput(CTRL_OUT + 0, "CPU temperature"); configOutput(CTRL_OUT + 1, "CPU power");
-		configOutput(CTRL_OUT + 2, "CPU clock"); configOutput(CTRL_OUT + 3, "CPU pressure");
-		configOutput(CTRL_OUT + 4, "Chip temperature"); configOutput(CTRL_OUT + 5, "Chip power");
-		configOutput(CTRL_OUT + 6, "Chip clock"); configOutput(CTRL_OUT + 7, "Chip pressure");
 		const char *cvNames[28] = {"CPU T", "CPU P", "CPU CLK", "CPU PRS", "Chip T", "Chip P", "Chip CLK", "Chip PRS",
 			"Other T", "Other P", "Other CLK", "Other PRS", "Gong", "Lead V/oct", "Lead gate", "Lead velocity",
 			"Quantus V/oct", "Quantus gate", "Quantus velocity", "Gong", "Snare", "Roll clock",
@@ -219,26 +223,17 @@ struct Tensixinet : Module {
 		status = tsxEngine().error.empty() ? tsxEngine().banner : tsxEngine().error;
 		worker = std::thread([this] {
 			while (running.load()) {
-				int seg;
-				{
-					std::lock_guard<std::mutex> g(pendingLock);
-					seg = pendingSegment.load();
-				}
+				int seg = pendingSegment.load();
 				std::vector<float> next;
-				std::string err;
 				float seconds = params[DURATION_KNOB].getValue();
-				if (tsxEngine().render(seconds, seg, next, err)) {
+				if (tsxEngine().render(seconds, seg, next)) {
+					std::lock_guard<std::mutex> g(pendingLock);
 					frame = std::move(next);
 					std::vector<std::vector<float>> cv;
-					std::string cvErr;
-					if (tsxEngine().streams(cv, cvErr)) streams = std::move(cv);
+					if (tsxEngine().streams(cv)) streams = std::move(cv);
 					playhead = 0;
 					status = "rendering";
-				} else status = err;
-				{
-					FILE *f = fopen("/tmp/tsx_rack_debug.txt", "a");
-					if (f) { fprintf(f, "render frame=%zu status=%s\n", frame.size(), status.c_str()); fclose(f); }
-				}
+				} else status = "render failed; see Rack log";
 				std::this_thread::sleep_for(std::chrono::milliseconds(200));
 			}
 		});
@@ -250,7 +245,7 @@ struct Tensixinet : Module {
 	}
 
 	void process(const ProcessArgs &args) override {
-		// Poll the patch cables into the Python bridge twice per audio block.
+		// Poll the patch cables into the Python bridge once per audio block.
 		std::vector<float> voltages(INPUT_NAMES.size());
 		bool changed = false;
 		for (int i = 0; i < N_INPUT_PORTS; i++) {
@@ -260,20 +255,18 @@ struct Tensixinet : Module {
 		}
 		if (changed) {
 			tsxEngine().setInputs(voltages, (int)params[SOURCE_KNOB].getValue());
-			{
-				std::lock_guard<std::mutex> g(pendingLock);
-				pendingCV = voltages;
-			}
+			std::lock_guard<std::mutex> g(pendingLock);
+			pendingCV = voltages;
 		}
 		int seg = (int)params[SEGMENT_KNOB].getValue();
 		if (seg != pendingSegment.load()) pendingSegment.store(seg);
 		lights[STATUS_LIGHT].setSmoothBrightness(tsxEngine().ready ? 1.f : 0.f, args.sampleTime);
 		if (!tsxEngine().ready || frame.empty()) return;
+		std::lock_guard<std::mutex> g(pendingLock);
 		if (playhead + 2 <= frame.size()) {
 			outputs[AUDIO_OUT + 0].setVoltage(frame[playhead++] * 5.f);
 			outputs[AUDIO_OUT + 1].setVoltage(frame[playhead++] * 5.f);
 		}
-		// Every outgoing jack carries the event stream from the same Score the audio came from.
 		for (size_t i = 0; i < streams.size() && i < (size_t)(NUM_OUTPUTS - CTRL_OUT); i++)
 			if (playhead > 0 && playhead - 1 < streams[i].size())
 				outputs[CTRL_OUT + i].setVoltage(streams[i][playhead - 1]);
@@ -284,26 +277,24 @@ struct TensixinetWidget : ModuleWidget {
 	TensixinetWidget(Tensixinet *module) {
 		setModule(module);
 		setPanel(createPanel(asset::plugin(rack::plugin::getPlugin("tensixinet"), "res/tensixinet.svg")));
-		// The panel is drawn in res/tensixinet.svg; coordinates track its 30 HP grid.
 		addChild(createWidget<ScrewSilver>(Vec(RACK_GRID_WIDTH, 0)));
 		addChild(createWidget<ScrewSilver>(Vec(box.size.x - 2 * RACK_GRID_WIDTH, 0)));
-		const float xL = 7.f, xR = 88.f, xC = 155.f;
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 18)), module, Tensixinet::SOURCE_KNOB));
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 36)), module, Tensixinet::SEGMENT_KNOB));
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 54)), module, Tensixinet::DURATION_KNOB));
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 72)), module, Tensixinet::STYLE_KNOB));
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 90)), module, Tensixinet::CHAOS_KNOB));
-		addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(xL + 8, 108)), module, Tensixinet::FLOOR_KNOB));
-		addChild(createLightCentered<MediumLight<GreenLight>>(mm2px(Vec(xL + 8, 122)), module, Tensixinet::STATUS_LIGHT));
+		const char *knobNames[6] = {"Source", "Segment", "Length", "Style", "Chaos", "Floor"};
+		const int knobs[6] = {Tensixinet::SOURCE_KNOB, Tensixinet::SEGMENT_KNOB,
+			Tensixinet::DURATION_KNOB, Tensixinet::STYLE_KNOB, Tensixinet::CHAOS_KNOB, Tensixinet::FLOOR_KNOB};
+		for (int i = 0; i < 6; i++) {
+			addParam(createParamCentered<RoundBlackKnob>(mm2px(Vec(KNOB_X, KNOB_Y(i))), module, knobs[i]));
+			(void)knobNames;
+		}
+		addChild(createLightCentered<MediumLight<GreenLight>>(mm2px(Vec(KNOB_X, LED_Y)), module, Tensixinet::STATUS_LIGHT));
 		for (int i = 0; i < N_INPUT_PORTS; i++) {
-			float y = 12.f + i * 5.3f;
-			addInput(createInputCentered<PJ301MPort>(mm2px(Vec(xR, y)), module, Tensixinet::CV_INPUT + i));
-			addParam(createParamCentered<Trimpot>(mm2px(Vec(xR + 9, y)), module, Tensixinet::INPUT_ATTEN + i));
+			addInput(createInputCentered<PJ301MPort>(mm2px(Vec(INPUT_X, INPUT_Y(i))), module, Tensixinet::CV_INPUT + i));
+			addParam(createParamCentered<Trimpot>(mm2px(Vec(ATTEN_X, INPUT_Y(i))), module, Tensixinet::INPUT_ATTEN + i));
 		}
 		for (int i = 0; i < 2; i++)
-			addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(xC + 8, 12.f + i * 8.f)), module, Tensixinet::AUDIO_OUT + i));
+			addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(AUDIO_X + i * 8.f, AUDIO_Y)), module, Tensixinet::AUDIO_OUT + i));
 		for (int i = 0; i < 28; i++)
-			addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(xC + (i % 4) * 7, 30.f + (i / 4) * 8)), module, Tensixinet::CTRL_OUT + i));
+			addOutput(createOutputCentered<PJ301MPort>(mm2px(Vec(CV_X(i), CV_Y(i))), module, Tensixinet::CTRL_OUT + i));
 	}
 };
 
@@ -312,8 +303,6 @@ struct TensixinetWidget : ModuleWidget {
 Model *modelTensixinet = createModel<Tensixinet, TensixinetWidget>("Tensixinet");
 
 extern "C" void init(rack::plugin::Plugin *plugin) {
-	FILE *f = fopen("/tmp/tsx_rack_debug.txt", "a");
-	if (f) { fprintf(f, "plugin init called model=%p\n", (void*)modelTensixinet); fclose(f); }
 	plugin->addModel(modelTensixinet);
 	tsxEngine().start();
 }
