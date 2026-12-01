@@ -18,11 +18,18 @@ make RACK_DIR=~/code/vcv-cv-harness/RackSDK/Rack-SDK
 
 The defaults in this checkout point at the local SDK, the uv-managed Python that installed
 NumPy, and this repo's root. Override them if yours live elsewhere. Copy (or symlink) the
-`rack/` folder into your Rack user directory as `plugins-lin-x64/Tensixinet`:
+`rack/` folder into your Rack user directory as `plugins-lin-x64/tensixinet` (lowercase,
+matching the `slug` in `plugin.json`):
 
 ```bash
-ln -s "$PWD/rack" ~/.local/share/Rack2/plugins-lin-x64/Tensixinet
+ln -s "$PWD/rack" ~/.local/share/Rack2/plugins-lin-x64/tensixinet
 ```
+
+Rack scans that version-scoped directory for plugins on start; the module then appears in
+the browser's **Custom** section. Its visibility comes purely from that scan — the VCV
+catalog (`api.vcvrack.com`) lists only official plugins and has no bearing on custom ones.
+If it is not there, check the directory name and that `plugin.json` and `plugin.so` are
+present in it.
 
 If NumPy's C extensions cannot resolve Python symbols, preload the same `libpython` that
 the plugin links against when starting Rack:
