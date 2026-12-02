@@ -18,6 +18,15 @@ say what exists and what is left.
 | `legacy/README.md` | The old prototype scripts (unsafe to run) |
 | `PLAN-PLAY-TAB.md` | **Open plan for qwencode:** a "Play" tab in the Gradio app to play a device, a module or the whole system live. Execute it task by task |
 
+## Status of the tt-toplike stream work (done 2026-12-01)
+
+`hybrid` now serves `/telemetry` after its first background `tt-smi` poll. tt-toplike's `--serve` check retries for up to 2 s on backends that retain a raw frame and still refuses mock/host/sysfs/luwen promptly. This repo no longer injects `--backend json`; the launcher leaves tt-toplike's backend choice alone (an explicit `--backend` still wins). `docs/ARCHITECTURE.md` and the tests say so.
+
+Verified with the freshly built binary: hybrid served, the synth found 4 chips from the stream, and the live run completed 60 s without `--duration` (log and WAV complete). Full `python3 -m pytest -q`: 4024 passed, 114 skipped.
+
+**Remaining gap:** the served feed is still about 0.5 frames/s (6 frames in 8 s, mean gap 1.74 s), not ~10/s. tt-toplike's TUI publishes one frame per 2 s process-scan tick (`src/ui/tui/mod.rs`, the publisher block), not per 100 ms data tick. Raising that broadcast rate is the next tt-toplike change; this repo's stream reader is not the cause.
+
+`cargo test --features remote` on tt-toplike still fails to build an unrelated example (`examples/gui_concept.rs`, no `iced` dependency); use `cargo test --features remote --lib --bins`.
 ## Run it
 
 ```bash
@@ -814,4 +823,4 @@ legacy/        first prototype scripts, kept for reference
     Each has a test that failed first; the launcher now adds `--backend json` unless `--toplike-args` names a backend (a mutant without the guard turned the new test red).
   * Checked: both panes run on the new tt-toplike build and the log says the readings come from the stream (4 chips); the installed 0.19.1 tt-toplike (no `tensixinet` key) falls back to the base frame; pressing `v` to Defrag switched the patch about 2 s later. Not listened to.
   * Delegation: hy4-flash with `reasoning_effort: high` was asked for the backend-flag change twice. It reached the design I used, then repeated itself inside its reasoning until the token limit (6000, then 24000) and returned no answer. The change was written by hand. No independent whole-branch review was run.
-  * Open: tt-toplike's hybrid backend should serve from the start (then the launcher can leave hybrid in place); tt-toplike's changes are uncommitted in `~/code/tt-toplike` and follow its own review.
+  * Open: see **Next step (handoff to the tt-toplike work)** above for the measured lag, the hybrid-serve fix, and the state of the uncommitted work in `~/code/tt-toplike`.

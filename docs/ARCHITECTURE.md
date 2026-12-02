@@ -148,7 +148,7 @@ and the four fast fields from `tensixinet.fast` are laid over the base `tt-smi` 
 the synth, and a frame without fast readings falls back to the base frame. Same command line and `run_fast` loop follow; only the source changes. The launcher
 picks the port by binding `127.0.0.1:0` and closing it, then passes it to `--serve` on one pane and `--feed` on the other (a small race on a shared box).
 A remote feed is trusted verbatim, like tt-toplike's `--remote`: use it only on a network you trust.
-tt-toplike refuses `--serve` on its auto (sysfs) backend, and on hybrid before its first `tt-smi` frame exists, so the launcher adds `--backend json` to the tt-toplike pane unless `--toplike-args` already names a backend (`has_backend`). The cost: that pane reads through the json backend instead of hybrid. Making hybrid serve from the start is tt-toplike's change.
+tt-toplike refuses `--serve` on its auto (sysfs) backend, but hybrid waits up to 2 s at start-up for its background `tt-smi` poll before deciding, so the launcher leaves the backend choice alone. An explicit `--backend` in `--toplike-args` still wins.
 
 `--view-map FILE` loads `viewmap.py`: a JSON object of view name to saved patch name, resolved through `music/library.py` before the run starts. `run_fast`
 drains view changes from the source's `drain_views()` on its loop thread and remembers the newest `seq`; a mapped view queues a patch, and at the next

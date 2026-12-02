@@ -57,16 +57,6 @@ def has_serve(text: Optional[str]) -> bool:
     )
 
 
-def has_backend(args: Sequence[str]) -> bool:
-    """True when the user's own tt-toplike arguments already choose a backend.
-
-    Recognised: `--backend`, `--backend=...`, `-b` and the shortcuts `--json`, `--mock` and `--host`.
-    """
-    return any(
-        word in ("--backend", "-b", "--json", "--mock", "--host") or word.startswith("--backend=")
-        for word in args
-    )
-
 
 def free_port() -> int:
     """Reserve a free loopback TCP port by binding port 0, reading it, then closing the socket.
@@ -205,10 +195,6 @@ def build_session(
     if port is not None:
         synth_args += ["--feed", f"ws://127.0.0.1:{port}/telemetry"]
         top_args = ["--serve", f"127.0.0.1:{port}", *top_args]
-        if not has_backend(top_args):
-            # `--serve` is refused on tt-toplike's auto (sysfs) backend, and on hybrid before its first tt-smi frame exists;
-            # json serves from the first frame. A backend the user named is kept as it is.
-            top_args[2:2] = ["--backend", "json"]
     synth = _pane_command([sys.executable, "-m", "tensixinet", *synth_args],
                           "synth", "toplike", 'kill-pane -t "$id"', log_dir=log_dir_of(synth_argv))
     top = _pane_command([toplike_path, "--interval", str(interval_ms), *top_args],

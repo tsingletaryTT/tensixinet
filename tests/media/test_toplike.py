@@ -7,7 +7,6 @@ import sys
 import pytest
 
 from tensixinet.media.toplike import (
-    has_backend,
     DEFAULT_INTERVAL_MS,
     IN_SESSION,
     PASS_ENV,
@@ -346,30 +345,13 @@ def test_outside_tmux_tui_changes_nothing_in_the_session():
     assert build_session(["--live", "--tui"], 100, [], tui=True) == build_session(["--live", "--tui"], 100, [])
 
 
-# --- --serve needs a tt-smi backend: found by running the real launcher, not by the fakes ---------------------------
 
-
-@pytest.mark.parametrize("args,expected", [
-    ([], False),
-    (["--mode", "arcade"], False),
-    (["--backend-json"], False),
-    (["-bjson"], False),
-    (["--backend", "hybrid"], True),
-    (["--backend=json"], True),
-    (["-b", "json"], True),
-    (["--json"], True),
-    (["--mock"], True),
-    (["--host"], True),
-])
-def test_has_backend_finds_only_an_explicit_backend_choice(args, expected):
-    assert has_backend(args) is expected
-
-
-def test_the_stream_asks_tt_toplike_for_the_json_backend_unless_the_user_chose_one():
-    """tt-toplike refuses `--serve` on its auto (sysfs) backend and on hybrid at start-up (no tt-smi frame yet),
-    so the pane died at once and the synth found no chips. The json backend serves from the first frame."""
+def test_the_stream_lets_tt_toplike_pick_its_own_backend():
+    """hybrid can now serve `/telemetry` after its first background tt-smi poll, so the launcher
+    must not force json: that backend ran tt-smi on the UI thread and cut the feed to ~3 frames/s."""
     _, top = pane_commands(build_session(["--live"], 100, ["--mode", "arcade"], port=43210))
-    assert "--backend json" in top and top.index("--serve") < top.index("--backend") < top.index("--mode")
+    assert "--backend" not in top
+    assert "json" not in top
     _, top = pane_commands(build_session(["--live"], 100, ["--backend", "hybrid"], port=43210))
     assert "--backend hybrid" in top and top.count("--backend") == 1
     _, top = pane_commands(build_session(["--live"], 100, []))  # no stream, no backend flag
