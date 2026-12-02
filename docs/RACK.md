@@ -31,12 +31,17 @@ catalog (`api.vcvrack.com`) lists only official plugins and has no bearing on cu
 If it is not there, check the directory name and that `plugin.json` and `plugin.so` are
 present in it.
 
-If NumPy's C extensions cannot resolve Python symbols, preload the same `libpython` that
-the plugin links against when starting Rack:
+When you open the module the plugin embeds CPython and imports NumPy. Rack loads every
+plugin with `dlopen(RTLD_LOCAL)`, which would leave the plugin's linked `libpython` out of
+the global symbol scope that CPython's import machinery searches when it loads NumPy's
+`.so` — surfacing as `undefined symbol: PyObject_SelfIter` (or another CPython runtime
+symbol) on first use. The plugin now works around this itself: before initialising
+CPython it loads the same `libpython` explicitly with `RTLD_GLOBAL`, so the symbols are
+available to every extension module. No `LD_PRELOAD` step is needed.
 
-```bash
-LD_PRELOAD=/path/to/libpython3.12.so /path/to/Rack
-```
+The `libpython` it loads is set by `TENSIXINET_PYLIB`, which defaults to the uv-managed
+CPython 3.12 the `Makefile` links against. If your environment uses a different CPython,
+set it to that `libpython*.so` (the one the plugin is linked against, by full path).
 
 The module needs `TENSIXINET_ROOT` (the repo root) and `TENSIXINET_SITE`
 (the `site-packages` containing NumPy and tensixinet's dependencies) if the compiled-in

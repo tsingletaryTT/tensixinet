@@ -8,6 +8,7 @@
 #include <atomic>
 #include <vector>
 #include <cstring>
+#include <dlfcn.h>
 
 using namespace rack;
 
@@ -40,7 +41,19 @@ struct Engine {
 		std::string root = envOr("TENSIXINET_ROOT", "/home/ttuser/code/tensixinet");
 		std::string site = envOr("TENSIXINET_SITE", "/home/ttuser/.tenstorrent-venv/lib/python3.12/site-packages");
 		std::string dynload = envOr("TENSIXINET_DYNLOAD", "/usr/lib/python3.12/lib-dynload");
+		std::string pylib = envOr("TENSIXINET_PYLIB", "/home/ttuser/.local/share/uv/python/cpython-3.12.12-linux-x86_64-gnu/lib/libpython3.12.so.1.0");
 		if (!Py_IsInitialized()) {
+			// Rack loads the plugin with dlopen(RTLD_LOCAL), which keeps the plugin's
+			// NEEDED libpython out of the global symbol scope. When CPython's import
+			// machinery later dlopens an extension .so (e.g. numpy), it resolves the
+			// CPython runtime symbols against the global scope only, so a libpython that
+			// was never loaded global leaves them unresolved (undefined symbol
+			// PyObject_SelfIter, etc.). Load the same library explicitly with
+			// RTLD_GLOBAL first so its symbols are available to every extension module.
+			if (!dlopen(pylib.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
+				error = std::string("Failed to load libpython global: ") + dlerror();
+				return;
+			}
 			PyStatus status;
 			PyConfig config;
 			PyConfig_InitIsolatedConfig(&config);
